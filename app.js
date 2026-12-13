@@ -22,6 +22,8 @@ let mode = null;          // 'host' | 'guest'
 let peer = null, code = null, seats = null, game = null, timer = null;
 let conn = null, lastHeard = 0, view = null, lobby = null;
 let showLast = false, wakeLock = null;
+let paused = false, snap = null, notice = { n: 0, text: '' };
+const clone = o => JSON.parse(JSON.stringify(o));
 
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function toast(msg) {
@@ -37,7 +39,7 @@ const myName = () => (store.get('name') || '').trim() || 'Joueur';
 
 /* ---------------- Accueil ---------------- */
 function home() {
-  mode = null; view = null; lobby = null;
+  mode = null; view = null; lobby = null; paused = false; showLast = false;
   const saved = store.get('save'), last = store.get('join');
   $app.innerHTML = `<div class="screen">
     <h1>BELOTE</h1><div class="suits">♠ ♥ ♦ ♣</div>
@@ -47,7 +49,7 @@ function home() {
     <button id="create">Créer une partie à plusieurs</button>
     <div class="row"><input id="code" placeholder="Code" maxlength="5" autocapitalize="characters" autocomplete="off" value="${esc(last || '')}"><button id="join">Rejoindre</button></div>
     ${saved ? '<button class="alt" id="resume">Reprendre la partie enregistrée</button>' : ''}
-    <p class="hint">Belote classique, sans annonces (hors belote-rebelote).</p>
+    <p class="hint">Belote classique, sans annonces (hors belote-rebelote). Version 2</p>
   </div>`;
   const q = id => document.getElementById(id);
   const keep = () => store.set('name', q('name').value);
@@ -75,7 +77,7 @@ function startHost(target, solo) {
   mode = 'host'; keepAwake();
   seats = [0, 1, 2, 3].map(i => i === 0 ? { kind: 'human', id: myId, name: myName() } : { kind: 'ai', name: AI_NAMES[i] });
   game = B.newGame({ target });
-  code = null;
+  code = null; snap = null; paused = false;
   if (solo) return begin();
   const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
   code = Array.from({ length: 5 }, () => A[Math.floor(Math.random() * A.length)]).join('');
@@ -87,7 +89,7 @@ function resume() {
   const s = store.get('save');
   if (!s) return home();
   mode = 'host'; keepAwake();
-  ({ game, seats, code } = s);
+  ({ game, seats, code } = s); snap = s.snap || null; paused = false;
   seats.forEach((x, i) => { if (i && x.kind === 'human') { x.conn = null; x.seen = Date.now(); } });
   if (code) openRoom();
   push();
@@ -168,14 +170,24 @@ function begin() { B.deal(game); push(); }
 
 const isAway = (s, i) => i > 0 && s.kind === 'human' && (!s.conn || Date.now() - s.seen > GONE_AFTER);
 
+function announce(text) { notice = { n: notice.n + 1, text }; toast(text); }
+
 function act(seat, a) {
   if (!a) return;
+  if (a.type === 'pause') { paused = !!a.on; return push(); }
+  if (paused && (a.type === 'pass' || a.type === 'take' || a.type === 'play' || a.type === 'next')) return;
   let ok = false;
+  // rejouer / recommencer : réservé au créateur de la partie
+  if (seat === 0 && a.type === 'replay' && snap) { game = clone(snap); paused = false; announce('La donne est rejouée'); return push(); }
+  if (seat === 0 && a.type === 'restart') {
+    game = B.newGame({ target: game.target, dealer: game.dealer }); snap = null; B.deal(game);
+    paused = false; announce('Nouvelle partie'); return push();
+  }
   if (a.type === 'pass' || a.type === 'take') ok = B.bid(game, seat, a);
   else if (a.type === 'play') ok = B.play(game, seat, a.card);
   else if (a.type === 'next') ok = B.nextDeal(game);
   else if (a.type === 'again' && game.phase === 'gameOver') {
-    game = B.newGame({ target: game.target, dealer: game.dealer }); B.deal(game); ok = true;
+    game = B.newGame({ target: game.target, dealer: game.dealer }); snap = null; B.deal(game); ok = true;
   }
   if (ok) { if (game.redealt) toast('Tout le monde a passé : nouvelle donne'); push(); }
 }
@@ -186,14 +198,17 @@ function viewFor(i) {
     you: i, phase: g.phase, turn: g.turn, dealer: g.dealer, taker: g.taker, trump: g.trump,
     bidRound: g.bidRound, turned: g.turned, hand: g.hands[i], counts: g.hands.map(h => h.length),
     trick: g.trick, lastTrick: g.lastTrick, scores: g.scores, target: g.target, said: g.said,
-    result: g.result, redealt: !!g.redealt,
+    result: g.result, redealt: !!g.redealt, paused, notice,
+    cardPts: g.cardPts,
+    beloteTeam: g.belote && g.belote.said ? g.belote.seat % 2 : null,
     legal: g.phase === 'play' && g.turn === i ? B.legalCards(g.hands[i], g.trick, g.trump, i) : [],
     players: seats.map((s, k) => ({ name: s.name, ai: s.kind === 'ai', away: isAway(s, k) }))
   };
 }
 
 function push() {
-  store.set('save', { game, code, seats: seats.map(s => ({ kind: s.kind, id: s.id, name: s.name })) });
+  if (!snap || snap.deals !== game.deals) snap = clone(game);
+  store.set('save', { game, code, snap, seats: seats.map(s => ({ kind: s.kind, id: s.id, name: s.name })) });
   seats.forEach((s, i) => { if (i && s.conn && s.conn.open) s.conn.send({ type: 'view', view: viewFor(i) }); });
   view = viewFor(0);
   render();
@@ -203,6 +218,7 @@ function push() {
 function schedule() {
   clearTimeout(timer);
   const g = game;
+  if (paused) return;
   if (g.phase === 'trickEnd') { timer = setTimeout(() => { B.endTrick(g); push(); }, TRICK_DELAY); return; }
   if (g.phase !== 'bid' && g.phase !== 'play') return;
   const s = seats[g.turn], away = isAway(s, g.turn);
@@ -218,7 +234,7 @@ function schedule() {
 }
 // détecte un invité devenu muet pendant son tour
 setInterval(() => {
-  if (mode !== 'host' || !game || (game.phase !== 'bid' && game.phase !== 'play')) return;
+  if (mode !== 'host' || paused || !game || (game.phase !== 'bid' && game.phase !== 'play')) return;
   const s = seats[game.turn];
   if (s.kind === 'human' && isAway(s, game.turn) && !view.players[game.turn].away) push();
 }, 3000);
@@ -262,6 +278,7 @@ function guestReceive(m) {
     store.set('join', code);
     if (m.view.redealt && view && view.phase === 'bid' && view.bidRound === 2 && m.view.bidRound === 1)
       toast('Tout le monde a passé : nouvelle donne');
+    if (view && m.view.notice.n !== view.notice.n) toast(m.view.notice.text);
     view = m.view; render();
   }
 }
@@ -288,8 +305,18 @@ function send(action) {
 
 function cardHtml(c, cls, attr) {
   const r = c[0], s = c[1], tag = attr ? 'button' : 'div';
-  return `<${tag} class="card ${s === 'H' || s === 'D' ? 'red' : ''} ${cls || ''}" ${attr || ''} aria-label="${FACE[r] || r} de ${NAMEOF[s]}">
-    <span class="tl">${FACE[r] || r}<i>${SYM[s]}</i></span><span class="big">${SYM[s]}</span></${tag}>`;
+  const x = '789TJQKA'.indexOf(r) * 100 / 7, y = 'SHDC'.indexOf(s) * 100 / 3;
+  return `<${tag} class="card ${cls || ''}" ${attr || ''} style="background-position:${x}% ${y}%" role="img" aria-label="${FACE[r] || r} de ${NAMEOF[s]}"></${tag}>`;
+}
+
+/* points de la donne en cours */
+function dealBar(v, us) {
+  if (!v.trump || v.phase === 'dealEnd' || v.phase === 'gameOver') return '';
+  const bel = t => v.beloteTeam === t ? 20 : 0;
+  const tk = v.taker % 2;
+  const need = v.beloteTeam === null ? 82 : v.beloteTeam === tk ? 72 : 92;
+  const side = (label, t) => `${label} <b>${v.cardPts[t] + bel(t)}</b>`;
+  return `<div class="deal">Donne : ${side('Nous', us)} · ${side('Eux', 1 - us)}<small>${tk === us ? 'Il nous faut' : 'Il leur faut'} ${need} points pour réussir</small></div>`;
 }
 
 function render() {
@@ -332,7 +359,13 @@ function render() {
   }).join('');
 
   let overlay = '';
-  if (showLast && v.lastTrick) {
+  if (v.paused) {
+    overlay = `<div class="overlay"><div class="panel"><b>Partie en pause</b>
+      <span>Nous ${v.scores[us]} · Eux ${v.scores[1 - us]} sur ${v.target}</span>
+      <button id="resumeGame">▶ Reprendre</button>
+      ${mode === 'host' ? '<button id="replay">↻ Rejouer la donne</button><button id="restart">Recommencer la partie à zéro</button>' : ''}
+      <button id="quitGame" class="danger">Quitter la table</button></div></div>`;
+  } else if (showLast && v.lastTrick) {
     overlay = `<div class="overlay"><div class="panel"><b>Dernier pli — ${esc(v.players[v.lastTrick.winner].name)}</b>
       <div class="mini">${v.lastTrick.cards.map(p => cardHtml(p.card)).join('')}</div><button id="closeLast">Fermer</button></div></div>`;
   } else if (v.phase === 'dealEnd' || v.phase === 'gameOver') {
@@ -351,10 +384,11 @@ function render() {
   }
 
   $app.innerHTML = `<header>
-      <span>Nous <b>${v.scores[us]}</b> · Eux <b>${v.scores[1 - us]}</b> / ${v.target}</span>
-      <span>${v.trump ? 'Atout <b>' + SYM[v.trump] + ' ' + NAMEOF[v.trump] + '</b>' : ''}</span>
-      <span><button class="alt" id="last" ${v.lastTrick && playing ? '' : 'disabled'}>Pli</button> <button class="alt" id="menu">✕</button></span>
+      <span>Score <b>${v.scores[us]}</b> - <b>${v.scores[1 - us]}</b> / ${v.target}</span>
+      <span>${v.trump ? '<b>' + SYM[v.trump] + ' ' + NAMEOF[v.trump] + '</b>' : ''}</span>
+      <span><button class="alt" id="last" ${v.lastTrick && playing ? '' : 'disabled'}>Pli</button> <button class="alt" id="pause">⏸ Pause</button></span>
     </header>
+    ${dealBar(v, us)}
     <div class="table">${players}<div class="center">${center}</div>${overlay}</div>
     <div class="actions">${actions}${mode === 'host' && code ? `<span class="hint">Salon ${code}</span>` : ''}</div>
     <div class="hand">${hand}</div>`;
@@ -369,7 +403,11 @@ function render() {
   on('last', () => { showLast = true; render(); });
   on('closeLast', () => { showLast = false; render(); });
   on('next', () => send({ type: view.phase === 'gameOver' ? 'again' : 'next' }));
-  on('menu', () => { if (confirm('Quitter la table ?')) leave(); });
+  on('pause', () => send({ type: 'pause', on: true }));
+  on('resumeGame', () => send({ type: 'pause', on: false }));
+  on('replay', () => { if (confirm('Rejouer cette donne depuis le début ?')) send({ type: 'replay' }); });
+  on('restart', () => { if (confirm('Remettre les scores à zéro ?')) send({ type: 'restart' }); });
+  on('quitGame', () => { if (confirm('Quitter la table ?')) leave(); });
 }
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

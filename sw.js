@@ -1,5 +1,5 @@
 // Réseau d'abord (pour recevoir les mises à jour), cache si hors ligne.
-const CACHE = 'belote-v2';
+const CACHE = 'belote-v3';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'engine.js', 'peerjs.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'cards.webp'];
 self.addEventListener('install', e => e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES)).then(() => self.skipWaiting())));
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));

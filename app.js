@@ -49,7 +49,7 @@ function home() {
     <button id="create">Créer une partie à plusieurs</button>
     <div class="row"><input id="code" placeholder="Code" maxlength="5" autocapitalize="characters" autocomplete="off" value="${esc(last || '')}"><button id="join">Rejoindre</button></div>
     ${saved ? '<button class="alt" id="resume">Reprendre la partie enregistrée</button>' : ''}
-    <p class="hint">Belote classique, sans annonces (hors belote-rebelote). Version 2</p>
+    <p class="hint">Belote classique, sans annonces (hors belote-rebelote). Version 3</p>
   </div>`;
   const q = id => document.getElementById(id);
   const keep = () => store.set('name', q('name').value);
@@ -328,12 +328,13 @@ function render() {
   const players = [0, 1, 2, 3].map(s => {
     const p = v.players[s], tags = [];
     if (s === v.dealer) tags.push('donne');
-    if (s === v.taker) tags.push('preneur');
     if (rel(s) && v.phase !== 'dealEnd') tags.push(v.counts[s] + ' cartes');
     if (p.away) tags.push('absent, IA');
     const turn = s === v.turn && (v.phase === 'bid' || v.phase === 'play');
-    return `<div class="player ${pos[rel(s)]} ${turn ? 'turn' : ''}">
-      <span class="name">${esc(rel(s) ? p.name : 'Toi')}</span>
+    const took = s === v.taker && v.trump;
+    return `<div class="player ${pos[rel(s)]} ${turn ? 'turn' : ''} ${took ? 'taker' : ''}">
+      <span class="name">${took ? '★ ' : ''}${esc(rel(s) ? p.name : 'Toi')}</span>
+      ${took ? `<div class="takerbadge">A PRIS <i class="${v.trump === 'H' || v.trump === 'D' ? 'red' : ''}">${SYM[v.trump]}</i></div>` : ''}
       <div class="info">${tags.join(' · ')}</div>
       ${v.said[s] ? `<span class="bubble">${v.said[s]}</span>` : ''}</div>`;
   }).join('');
@@ -389,7 +390,7 @@ function render() {
       <span><button class="alt" id="last" ${v.lastTrick && playing ? '' : 'disabled'}>Pli</button> <button class="alt" id="pause">⏸ Pause</button></span>
     </header>
     ${dealBar(v, us)}
-    <div class="table">${players}<div class="center">${center}</div>${overlay}</div>
+    <div class="table">${v.trump ? `<div class="trumpmark ${v.trump === 'H' || v.trump === 'D' ? 'red' : ''}"><span>${SYM[v.trump]}</span><small>ATOUT</small></div>` : ''}${players}<div class="center">${center}</div>${overlay}</div>
     <div class="actions">${actions}${mode === 'host' && code ? `<span class="hint">Salon ${code}</span>` : ''}</div>
     <div class="hand">${hand}</div>`;
 

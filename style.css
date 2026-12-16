@@ -58,3 +58,12 @@ header button{padding:6px 10px;font-size:13px;white-space:nowrap}
 .mini{display:flex;justify-content:center;gap:6px}
 #toast{position:fixed;left:50%;top:60px;transform:translateX(-50%);background:#000d;padding:10px 16px;border-radius:10px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:9;max-width:90%;text-align:center}
 #toast.on{opacity:1}
+
+.trumpmark{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);text-align:center;color:#fff;opacity:.3;pointer-events:none;line-height:1}
+.trumpmark span{display:block;font-size:170px}
+.trumpmark.red{color:#ff6b5e;opacity:.4}
+.trumpmark small{display:block;font-size:13px;letter-spacing:6px;margin-top:-8px;font-weight:700}
+.player.taker .name{box-shadow:0 0 0 2px #e7c66b,0 0 14px #e7c66b;font-weight:700;font-size:14px}
+.player.taker.turn .name{box-shadow:0 0 0 2px #fff,0 0 14px #e7c66b}
+.takerbadge{display:inline-block;margin-top:4px;background:#e7c66b;color:#14291f;font-weight:800;font-size:11px;letter-spacing:1px;padding:2px 9px;border-radius:10px}
+.takerbadge i{font-style:normal;font-size:14px}.takerbadge i.red{color:#c62222}
